@@ -364,7 +364,7 @@ diskimage: kernel
 	RDEV=$$(losetup -o 96M --sizelimit $${ROOT_M}M -f --show "$$IMG")
 	trap 'umount -l mnt_tmp/boot mnt_tmp 2>/dev/null || true; losetup -d "$$BDEV" "$$RDEV" 2>/dev/null || true; rm -rf mnt_tmp' EXIT
 	mkfs.vfat -n TC_BOOT -S 512 -s 16 "$$BDEV" > /dev/null
-	mkfs.ext4 -F -O ^64bit,^metadata_csum -L TC_ROOT -m 0 "$$RDEV" > /dev/null
+	mkfs.ext4 -F -O ^64bit,^metadata_csum,^orphan_file -L TC_ROOT -m 0 "$$RDEV" > /dev/null
 	mount "$$RDEV" mnt_tmp && mkdir -p mnt_tmp/boot && mount -t vfat "$$BDEV" mnt_tmp/boot
 	rsync -aHAX --exclude='/boot' --exclude='/mnt_tmp' --exclude='/images' $(R)/ mnt_tmp/
 	rsync -rtLv --modify-window=1 $(BOOTDIR)/ mnt_tmp/boot/
