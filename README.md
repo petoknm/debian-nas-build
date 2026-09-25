@@ -113,6 +113,115 @@ The project maintains a strict separation between build-time tools and runtime N
 
 ---
 
+## Kernel BSP Packaging & Custom Kernel Builds
+
+`debian-nas-build` consumes a pre-packaged kernel bundle archive:
+```
+kernel/linux-image-<KERNEL_VER>-nas5xx-armhf.zip
+```
+By default, the Makefile downloads a tested release bundle from GitHub releases. However, if a matching ZIP file exists locally in `../linux/` (or directly in `kernel/`), `make prep` and `make image` will automatically use your local kernel build instead of downloading.
+
+### Kernel Package Bundle Specification
+
+The kernel ZIP bundle must contain:
+1. **`uImage`**: U-Boot legacy kernel image created from `zImage-dtb.ls1024a-nas5xx` (`mkimage` entry/load address `0x0f008000`).
+2. **`ls1024a-*.dtb`**: Platform Device Tree Blobs (`ls1024a-nas540.dtb`, `ls1024a-nas520.dtb`, `ls1024a-nas5xx.dtb`, `ls1024a-tsx31.dtb`, `ls1024a-evm.dtb`).
+3. **Debian Packages (`.deb`)**:
+   - `linux-image-<release>_<pkgver>_armhf.deb`: Kernel modules stripped and installed under `/lib/modules/<release>/`.
+   - `linux-headers-<release>_<pkgver>_armhf.deb`: Kernel build headers.
+   - `linux-libc-dev_<pkgver>_armhf.deb`: Userland API headers.
+   - `firmware-*.deb`: Hardware firmware packages (`firmware-rtl8723d`, `firmware-xr819s`, `firmware-xr829`, `meson-vdec-firmware`).
+4. **Maintenance Scripts**: `install-linux.sh`, `install-dtb.sh`, `install-image.sh`, `install-uinitrd.sh`.
+
+### Building a Custom Kernel from `../linux`
+
+To compile and assemble the package bundle expected by this repository:
+
+#### 1. Prerequisites & Toolchain
+Ensure the ARM cross-compiler (GCC &ge; 14.1 recommended), U-Boot image tools, and packaging utilities are installed on the host:
+```bash
+# Debian / Ubuntu:
+sudo apt install gcc-arm-linux-gnueabihf u-boot-tools dpkg-dev zip
+
+# Arch Linux:
+sudo pacman -S arm-linux-gnueabihf-gcc uboot-tools dpkg zip
+```
+
+#### 2. Configure the Kernel
+In the `../linux` repository (branch `ls1024a-6.18.52`):
+```bash
+cd ../linux
+
+# Apply the Comcerto 2000 / LS1024A defconfig
+make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- ls1024a_defconfig
+
+# Ensure LOCALVERSION matches distro conventions
+sed -i 's/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="+nas5xx"/' .config
+make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- olddefconfig
+```
+
+#### 3. Compile the Kernel, DTBs, and Modules
+```bash
+# Compile uImage with appended device tree (LOADADDR=0x0f008000 is required)
+make -j$(nproc) ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- \
+    LOADADDR=0x0f008000 uImage-dtb.ls1024a-nas5xx dtbs
+
+# Compile kernel modules
+make -j$(nproc) ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- modules
+```
+
+#### 4. Package the Debian `.deb` Files
+```bash
+KVER=$(make -s ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- kernelrelease)
+PKGVER="6.18.52-20260916-nas5xx"
+
+# Populate Debian package staging directories
+make ARCH=arm KERNELRELEASE=$KVER CROSS_COMPILE=arm-linux-gnueabihf- \
+    run-command KBUILD_RUN_COMMAND="+scripts/package/builddeb linux-image-${KVER}"
+
+DEB_HOST_GNU_TYPE=arm-linux-gnueabihf make ARCH=arm KERNELRELEASE=$KVER CROSS_COMPILE=arm-linux-gnueabihf- \
+    run-command KBUILD_RUN_COMMAND="+scripts/package/builddeb linux-headers-${KVER}"
+
+DEB_HOST_MULTIARCH=arm-linux-gnueabihf make ARCH=arm KERNELRELEASE=$KVER CROSS_COMPILE=arm-linux-gnueabihf- \
+    run-command KBUILD_RUN_COMMAND="+scripts/package/builddeb linux-libc-dev"
+
+# Build .deb packages using dpkg-deb
+for pkg in "linux-image-${KVER}" "linux-headers-${KVER}" "linux-libc-dev"; do
+    (cd "debian/$pkg" && find * -type f ! -path 'DEBIAN/*' -exec md5sum {} + > DEBIAN/md5sums)
+    dpkg-deb --build -Zxz "debian/$pkg" "debian/${pkg}_${PKGVER}_armhf.deb"
+done
+```
+
+#### 5. Assemble the Release ZIP Bundle
+Use the existing release bundle as a template for firmware and helper scripts, then inject the newly built artifacts:
+```bash
+ZIP_NAME="linux-image-6.18.52-20260916-nas5xx-armhf.zip"
+TMP_DIR=$(mktemp -d)
+
+# Extract baseline firmware debs and scripts
+unzip -qo "../debian-nas-build/kernel/$ZIP_NAME" -d "$TMP_DIR"
+
+# Overwrite newly built kernel, DTBs, and Debian packages
+cp -p arch/arm/boot/uImage-dtb.ls1024a-nas5xx "$TMP_DIR/uImage"
+cp -p arch/arm/boot/dts/nxp/ls/ls1024a-*.dtb "$TMP_DIR/"
+cp -p debian/*.deb "$TMP_DIR/"
+
+# Create the bundle in ../linux/ and copy to debian-nas-build
+(cd "$TMP_DIR" && zip -r "../$ZIP_NAME" *)
+cp -p "../$ZIP_NAME" "../debian-nas-build/kernel/"
+rm -rf "$TMP_DIR"
+```
+
+#### 6. Rebuild the Distro Image
+In `debian-nas-build`:
+```bash
+cd ../debian-nas-build
+make image
+```
+The Makefile detects `kernel/linux-image-*-nas5xx-armhf.zip`, extracts the new `uImage`, DTBs, and modules, and builds the finalized bootable `.img.zst`.
+
+---
+
 ## 32-bit ARM (armhf) SaltStack Support
 
 Starting with SaltStack 3006+ and OpenMediaVault 8, upstream vendors discontinued official precompiled packages for 32-bit architectures (`armhf`, `i386`). Because OpenMediaVault relies on SaltStack for system orchestration and daemon templating (`omv-salt`), 32-bit platforms cannot install OMV directly from upstream Debian repositories.
