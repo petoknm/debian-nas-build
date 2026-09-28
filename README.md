@@ -185,10 +185,10 @@ DEB_HOST_GNU_TYPE=arm-linux-gnueabihf make ARCH=arm KERNELRELEASE=$KVER CROSS_CO
 DEB_HOST_MULTIARCH=arm-linux-gnueabihf make ARCH=arm KERNELRELEASE=$KVER CROSS_COMPILE=arm-linux-gnueabihf- \
     run-command KBUILD_RUN_COMMAND="+scripts/package/builddeb linux-libc-dev"
 
-# Build .deb packages using dpkg-deb
+# Build .deb packages using dpkg-deb (with root:root ownership)
 for pkg in "linux-image-${KVER}" "linux-headers-${KVER}" "linux-libc-dev"; do
     (cd "debian/$pkg" && find * -type f ! -path 'DEBIAN/*' -exec md5sum {} + > DEBIAN/md5sums)
-    dpkg-deb --build -Zxz "debian/$pkg" "debian/${pkg}_${PKGVER}_armhf.deb"
+    dpkg-deb --root-owner-group --build -Zxz "debian/$pkg" "debian/${pkg}_${PKGVER}_armhf.deb"
 done
 ```
 
