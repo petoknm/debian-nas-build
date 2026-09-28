@@ -369,7 +369,7 @@ diskimage: kernel
 	rsync -aHAX --exclude='/boot' --exclude='/mnt_tmp' --exclude='/images' $(R)/ mnt_tmp/
 	rsync -rtLv --modify-window=1 $(BOOTDIR)/ mnt_tmp/boot/
 	grep -q "TC_ROOT" mnt_tmp/etc/fstab || echo 'LABEL=TC_ROOT / ext4 defaults,noatime 0 1' >> mnt_tmp/etc/fstab
-	grep -q "TC_BOOT" mnt_tmp/etc/fstab || echo 'LABEL=TC_BOOT /boot vfat defaults,noatime 0 0' >> mnt_tmp/etc/fstab
+	grep -q "TC_BOOT" mnt_tmp/etc/fstab || echo 'LABEL=TC_BOOT /boot vfat defaults,noatime,quiet 0 0' >> mnt_tmp/etc/fstab
 	sync && umount mnt_tmp/boot mnt_tmp && rm -rf mnt_tmp
 	trap - EXIT
 	losetup -d "$$BDEV" "$$RDEV"
