@@ -24,7 +24,7 @@ if [ ! -e /boot/uImage ]; then
   fi
   if [ -n "${BOOT_DEV}" ]; then
     mkdir -p /boot
-    mount -t vfat -o noatime,quiet "${BOOT_DEV}" /boot 2>/dev/null || mount "${BOOT_DEV}" /boot 2>/dev/null || true
+    mount -t vfat -o noatime,quiet,umask=0022 "${BOOT_DEV}" /boot 2>/dev/null || mount -o noatime,quiet,umask=0022 "${BOOT_DEV}" /boot 2>/dev/null || true
   fi
 fi
 
