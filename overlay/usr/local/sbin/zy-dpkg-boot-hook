@@ -9,7 +9,7 @@ ACTION="$1"
 STATE_FILE="/run/zy-boot-dpkg-state"
 
 is_boot_vfat() {
-    mount | grep -q '[[:space:]]/boot[[:space:]]vfat'
+    grep -q '[[:space:]]/boot[[:space:]]vfat' /proc/mounts
 }
 
 case "$ACTION" in
@@ -34,31 +34,27 @@ post)
         rm -f "$STATE_FILE"
 
         if [ "$STATE" = "unmounted" ]; then
-            # Bind-mount root filesystem to read the newly installed files in /boot
-            TMP_ROOT="/run/zy-boot-rootfs"
-            mkdir -p "$TMP_ROOT"
-            mount --bind / "$TMP_ROOT"
+            # Stage freshly installed kernel artifacts from rootfs /boot before mounting VFAT
+            TMP_STAGE="/run/zy-boot-staging"
+            mkdir -p "$TMP_STAGE"
+            for f in /boot/vmlinuz-* /boot/initrd.img-* /boot/System.map-* /boot/config-* /boot/uImage; do
+                [ -f "$f" ] && cp -p "$f" "$TMP_STAGE/" 2>/dev/null || true
+            done
 
-            # Remount VFAT TC_BOOT back onto /boot
-            BOOT_DEV=$(blkid -L TC_BOOT 2>/dev/null || true)
-            if [ -z "$BOOT_DEV" ]; then
-                BOOT_DEV=$(lsblk -rn -o NAME,LABEL 2>/dev/null | grep TC_BOOT | awk '{print "/dev/" $1}')
-            fi
-            if [ -n "$BOOT_DEV" ]; then
-                mount -t vfat -o defaults,noatime,quiet "$BOOT_DEV" /boot 2>/dev/null || mount "$BOOT_DEV" /boot 2>/dev/null || true
-            else
-                mount /boot 2>/dev/null || true
-            fi
+            # Remount VFAT TC_BOOT onto /boot via fstab
+            mount /boot 2>/dev/null || {
+                BOOT_DEV=$(blkid -L TC_BOOT 2>/dev/null || true)
+                [ -n "$BOOT_DEV" ] && mount -t vfat -o defaults,noatime,quiet,nofail,umask=0022 "$BOOT_DEV" /boot 2>/dev/null || true
+            }
 
-            # Synchronize newly installed boot files from ext4 rootfs to the VFAT partition
-            if is_boot_vfat && [ -d "$TMP_ROOT/boot" ]; then
-                for f in "$TMP_ROOT"/boot/vmlinuz-* "$TMP_ROOT"/boot/initrd.img-* "$TMP_ROOT"/boot/System.map-* "$TMP_ROOT"/boot/config-* "$TMP_ROOT"/boot/uImage; do
+            # Synchronize newly installed boot files to the VFAT partition
+            if is_boot_vfat; then
+                for f in "$TMP_STAGE"/*; do
                     [ -f "$f" ] && cp -p "$f" /boot/ 2>/dev/null || true
                 done
             fi
 
-            umount "$TMP_ROOT" 2>/dev/null || true
-            rmdir "$TMP_ROOT" 2>/dev/null || true
+            rm -rf "$TMP_STAGE"
 
         elif [ "$STATE" = "moved" ]; then
             # Clean up temporary .dpkg-old files on VFAT
