@@ -1,0 +1,77 @@
+#!/bin/sh
+# /usr/local/sbin/zy-dpkg-boot-hook
+# Dpkg hook for Zyxel NAS5xx: handles FAT32 /boot filesystem limitations
+# during dpkg package install/upgrade operations.
+
+set -e
+
+ACTION="$1"
+STATE_FILE="/run/zy-boot-dpkg-state"
+
+is_boot_vfat() {
+    mount | grep -q '[[:space:]]/boot[[:space:]]vfat'
+}
+
+case "$ACTION" in
+pre)
+    if is_boot_vfat; then
+        # Try unmounting /boot so dpkg operates natively on the ext4 root filesystem
+        if umount /boot 2>/dev/null; then
+            echo "unmounted" > "$STATE_FILE"
+        else
+            # Fallback if /boot is busy: move existing files out of the way
+            # so dpkg does not fail trying to create backup hardlinks (link(2) returns EPERM on VFAT)
+            echo "moved" > "$STATE_FILE"
+            for f in /boot/System.map-* /boot/config-* /boot/vmlinuz-* /boot/uImage; do
+                [ -f "$f" ] && mv "$f" "${f}.dpkg-old" 2>/dev/null || true
+            done
+        fi
+    fi
+    ;;
+post)
+    if [ -f "$STATE_FILE" ]; then
+        STATE=$(cat "$STATE_FILE" 2>/dev/null || true)
+        rm -f "$STATE_FILE"
+
+        if [ "$STATE" = "unmounted" ]; then
+            # Bind-mount root filesystem to read the newly installed files in /boot
+            TMP_ROOT="/run/zy-boot-rootfs"
+            mkdir -p "$TMP_ROOT"
+            mount --bind / "$TMP_ROOT"
+
+            # Remount VFAT TC_BOOT back onto /boot
+            BOOT_DEV=$(blkid -L TC_BOOT 2>/dev/null || true)
+            if [ -z "$BOOT_DEV" ]; then
+                BOOT_DEV=$(lsblk -rn -o NAME,LABEL 2>/dev/null | grep TC_BOOT | awk '{print "/dev/" $1}')
+            fi
+            if [ -n "$BOOT_DEV" ]; then
+                mount -t vfat -o defaults,noatime,quiet "$BOOT_DEV" /boot 2>/dev/null || mount "$BOOT_DEV" /boot 2>/dev/null || true
+            else
+                mount /boot 2>/dev/null || true
+            fi
+
+            # Synchronize newly installed boot files from ext4 rootfs to the VFAT partition
+            if is_boot_vfat && [ -d "$TMP_ROOT/boot" ]; then
+                for f in "$TMP_ROOT"/boot/vmlinuz-* "$TMP_ROOT"/boot/initrd.img-* "$TMP_ROOT"/boot/System.map-* "$TMP_ROOT"/boot/config-* "$TMP_ROOT"/boot/uImage; do
+                    [ -f "$f" ] && cp -p "$f" /boot/ 2>/dev/null || true
+                done
+            fi
+
+            umount "$TMP_ROOT" 2>/dev/null || true
+            rmdir "$TMP_ROOT" 2>/dev/null || true
+
+        elif [ "$STATE" = "moved" ]; then
+            # Clean up temporary .dpkg-old files on VFAT
+            for f in /boot/*.dpkg-old; do
+                [ -f "$f" ] && rm -f "$f" 2>/dev/null || true
+            done
+        fi
+    fi
+    ;;
+*)
+    echo "Usage: $0 {pre|post}" >&2
+    exit 1
+    ;;
+esac
+
+exit 0

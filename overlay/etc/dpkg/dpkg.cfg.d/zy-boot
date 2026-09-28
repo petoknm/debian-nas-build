@@ -1,0 +1,4 @@
+# /etc/dpkg/dpkg.cfg.d/zy-boot
+# Hooks for Zyxel NAS5xx: handle VFAT /boot safely during dpkg operations
+pre-invoke=/usr/local/sbin/zy-dpkg-boot-hook pre
+post-invoke=/usr/local/sbin/zy-dpkg-boot-hook post
