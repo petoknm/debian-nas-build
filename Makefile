@@ -23,9 +23,9 @@ ENABLE_OMV   := $(strip $(subst ",,$(ENABLE_OMV)))
 HOSTNAME     := $(strip $(subst ",,$(HOSTNAME)))
 
 # Linux Kernel & Zyxel Firmware
-KERNEL_VER   ?= 6.18.52-20260916
+KERNEL_VER   ?= 6.18.60-20261030
 KERNEL_ZIP   := linux-image-$(KERNEL_VER)-nas5xx-armhf.zip
-KERNEL_URL   := https://github.com/petoknm/debian-nas-build/releases/download/debian-nas-20260923/$(KERNEL_ZIP)
+KERNEL_URL   := https://github.com/petoknm/debian-nas-build/releases/download/debian-nas-20261030/$(KERNEL_ZIP)
 FW_URL_nas542 := https://zyxel.ddnss.eu/Users/Mijzelf/Firmware/NAS542/521ABAG10C0.bin
 FW_URL_nas540 := https://zyxel.ddnss.eu/Users/Mijzelf/Firmware/NAS540/521AATB10C0.bin
 FW_URL_nas520 := https://zyxel.ddnss.eu/Users/Mijzelf/Firmware/NAS520_V5.21(AASZ.5)C0.zip
@@ -158,6 +158,7 @@ armhf/bin/bash:
 	mount -t devpts devpts $(R)/dev/pts -o gid=5,mode=620 2>/dev/null || true
 	trap 'umount -l $(R)/dev/pts $(R)/sys $(R)/proc 2>/dev/null || true; rm -f $(R)/usr/sbin/policy-rc.d' EXIT
 	DEBIAN_FRONTEND=noninteractive chroot $(R) apt-get update -qq
+	DEBIAN_FRONTEND=noninteractive chroot $(R) apt-get dist-upgrade -y
 	DEBIAN_FRONTEND=noninteractive chroot $(R) apt-get install -y --no-install-recommends \
 		systemd systemd-sysv sudo locales tzdata ca-certificates wget curl gnupg kmod dosfstools e2fsprogs fdisk gdisk parted rsync net-tools iproute2 udev \
 		avahi-daemon snmpd proftpd-basic tftpd-hpa winbind samba-common-bin attr irqbalance \
@@ -248,9 +249,10 @@ ifeq ($(ENABLE_OMV),true)
 			rm -f $(R)/tmp/pkg.deb; \
 		fi; \
 	done
-	chroot $(R) dpkg -s openmediavault >/dev/null 2>&1 || { \
-		DEBIAN_FRONTEND=noninteractive chroot $(R) apt-get update -qq && \
-		DEBIAN_FRONTEND=noninteractive chroot $(R) apt-get install -y --no-install-recommends openmediavault openmediavault-md openmediavault-lvm2; }
+	DEBIAN_FRONTEND=noninteractive chroot $(R) apt-get update -qq
+	DEBIAN_FRONTEND=noninteractive chroot $(R) apt-get dist-upgrade -y
+	chroot $(R) dpkg -s openmediavault >/dev/null 2>&1 || \
+		DEBIAN_FRONTEND=noninteractive chroot $(R) apt-get install -y --no-install-recommends openmediavault openmediavault-md openmediavault-lvm2
 	chroot $(R) dpkg -s openmediavault-omvextrasorg >/dev/null 2>&1 || ( \
 		curl -fsSL -o $(R)/tmp/omvextras.deb https://github.com/OpenMediaVault-Plugin-Developers/packages/raw/master/openmediavault-omvextrasorg_latest_all8.deb 2>/dev/null && \
 		DEBIAN_FRONTEND=noninteractive chroot $(R) apt-get install -y --no-install-recommends /tmp/omvextras.deb 2>/dev/null || true; \
@@ -271,6 +273,14 @@ ifeq ($(ENABLE_OMV),true)
 	       -e 's/#*PasswordAuthentication.*/PasswordAuthentication yes/' $(R)/etc/ssh/sshd_config $(R)/etc/pam.d/sshd 2>/dev/null || true
 	sed -i 's|^auth.*pam_faillock.so|#&|' $(R)/etc/pam.d/openmediavault* 2>/dev/null || true
 	for p in $(R)/etc/php/*/fpm/pool.d/openmediavault-webgui.conf; do [ -f "$$p" ] && sed -i 's/pm.max_children = .*/pm.max_children = 4/' "$$p" 2>/dev/null || true; done
+	for c in $(R)/etc/php/*/fpm/php-fpm.conf; do [ -f "$$c" ] && sed -i \
+		-e 's/^;*emergency_restart_threshold = .*/emergency_restart_threshold = 10/' \
+		-e 's/^;*emergency_restart_interval = .*/emergency_restart_interval = 1m/' \
+		-e 's/^;*process_control_timeout = .*/process_control_timeout = 10s/' "$$c" 2>/dev/null || true; done
+	for l in $(R)/etc/logrotate.d/php*-fpm; do [ -f "$$l" ] && sed -i \
+		-e 's/weekly/daily/' \
+		-e 's/rotate 12/rotate 4/' "$$l" && \
+		(grep -q "maxsize" "$$l" || sed -i '/rotate 4/a \\tmaxsize 10M' "$$l") 2>/dev/null || true; done
 	for f in $(R)/var/www/openmediavault/main.*.js ; do [ -f "$$f" ] && sed -i 's/defaultTo(Be,500)/defaultTo(Be,2500)/g' "$$f" 2>/dev/null || true; done
 	[ -e $(R)/usr/share/php/openmediavault/system/user.inc ] && sed -i 's/"UID_MIN", 1000/"UID_MIN", 502/g' $(R)/usr/share/php/openmediavault/system/user.inc 2>/dev/null || true
 	[ -e $(R)/usr/share/php/openmediavault/system/group.inc ] && sed -i 's/"GID_MIN", 1000/"GID_MIN", 500/g' $(R)/usr/share/php/openmediavault/system/group.inc 2>/dev/null || true

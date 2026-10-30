@@ -148,7 +148,7 @@ sudo pacman -S arm-linux-gnueabihf-gcc uboot-tools dpkg zip
 ```
 
 #### 2. Configure the Kernel
-In the `../linux` repository (branch `ls1024a-6.18.52`):
+In the `../linux` repository (branch `ls1024a-6.18.60`):
 ```bash
 cd ../linux
 
@@ -172,8 +172,8 @@ make -j$(nproc) ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- modules
 
 #### 4. Package the Debian `.deb` Files
 ```bash
-KVER=$(make -s ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- kernelrelease)
-PKGVER="6.18.52-20260916-nas5xx"
+KVER="6.18.60+nas5xx"
+PKGVER="6.18.60-20261030-nas5xx"
 
 # Populate Debian package staging directories
 make ARCH=arm KERNELRELEASE=$KVER CROSS_COMPILE=arm-linux-gnueabihf- \
@@ -185,21 +185,37 @@ DEB_HOST_GNU_TYPE=arm-linux-gnueabihf make ARCH=arm KERNELRELEASE=$KVER CROSS_CO
 DEB_HOST_MULTIARCH=arm-linux-gnueabihf make ARCH=arm KERNELRELEASE=$KVER CROSS_COMPILE=arm-linux-gnueabihf- \
     run-command KBUILD_RUN_COMMAND="+scripts/package/builddeb linux-libc-dev"
 
-# Build .deb packages using dpkg-deb (with root:root ownership)
+# Generate DEBIAN/control metadata and build .deb packages using dpkg-deb
 for pkg in "linux-image-${KVER}" "linux-headers-${KVER}" "linux-libc-dev"; do
+    mkdir -p "debian/$pkg/DEBIAN"
+    SIZE=$(du -sk --exclude=DEBIAN "debian/$pkg" | cut -f1)
+    cat <<EOF > "debian/$pkg/DEBIAN/control"
+Package: $pkg
+Source: linux-upstream
+Version: $PKGVER
+Architecture: armhf
+Maintainer: $(git config user.name || id -nu) <$(git config user.email || echo builder@localhost)>
+Installed-Size: $SIZE
+Section: $([ "$pkg" = "linux-libc-dev" ] && echo devel || echo kernel)
+Priority: optional
+Homepage: https://www.kernel.org/
+Description: Linux kernel package ($pkg) for $KVER
+EOF
     (cd "debian/$pkg" && find * -type f ! -path 'DEBIAN/*' -exec md5sum {} + > DEBIAN/md5sums)
     dpkg-deb --root-owner-group --build -Zxz "debian/$pkg" "debian/${pkg}_${PKGVER}_armhf.deb"
 done
 ```
 
 #### 5. Assemble the Release ZIP Bundle
-Use the existing release bundle as a template for firmware and helper scripts, then inject the newly built artifacts:
+Use an existing release bundle as a template for firmware and helper scripts, then inject the newly built artifacts:
 ```bash
-ZIP_NAME="linux-image-6.18.52-20260916-nas5xx-armhf.zip"
+ZIP_NAME="linux-image-6.18.60-20261030-nas5xx-armhf.zip"
+TEMPLATE_ZIP=$(ls -t ../debian-nas-build/kernel/linux-image-*-nas5xx-armhf.zip | head -n1)
 TMP_DIR=$(mktemp -d)
 
-# Extract baseline firmware debs and scripts
-unzip -qo "../debian-nas-build/kernel/$ZIP_NAME" -d "$TMP_DIR"
+# Extract baseline firmware debs and scripts, removing previous kernel debs
+unzip -qo "$TEMPLATE_ZIP" -d "$TMP_DIR"
+rm -f "$TMP_DIR"/linux-image-*.deb "$TMP_DIR"/linux-headers-*.deb "$TMP_DIR"/linux-libc-dev_*.deb
 
 # Overwrite newly built kernel, DTBs, and Debian packages
 cp -p arch/arm/boot/uImage-dtb.ls1024a-nas5xx "$TMP_DIR/uImage"
